@@ -1,8 +1,12 @@
 name: Link checks
 
 on:
-  # Run manually by clicking a button in the UI
   workflow_dispatch:
+    inputs:
+      include_upstream:
+        description: Build and check the inherited LightGBM documentation too
+        type: boolean
+        default: false
   # Run once a day at 8:00am UTC
   schedule:
     - cron: '0 8 * * *'
@@ -24,20 +28,21 @@ jobs:
           persist-credentials: false
           submodules: false
       - name: Build docs
+        if: inputs.include_upstream
         run: |
           export CONDA=${HOME}/miniforge
           export PATH=${CONDA}/bin:${HOME}/.local/bin:${PATH}
           $GITHUB_WORKSPACE/.ci/setup.sh || exit 1
           $GITHUB_WORKSPACE/.ci/build-docs.sh || exit 1
+      # Only the root README is maintained by Avenue. The full scan includes it via **/*.md.
       - name: Check links
         uses: lycheeverse/lychee-action@v2.7.0
         with:
           args: >-
             --config=./docs/.lychee.toml
             --
-            "**/*.rst"
-            "**/*.md"
-            "./R-package/**/*.Rd"
-            "./docs/_build/html/*.html"
+            ${{ inputs.include_upstream
+              && '"**/*.rst" "**/*.md" "./R-package/**/*.Rd" "./docs/_build/html/*.html"'
+              || 'README.md' }}
           fail: true
           failIfEmpty: true
