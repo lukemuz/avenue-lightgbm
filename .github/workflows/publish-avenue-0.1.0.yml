@@ -1,0 +1,71 @@
+name: Publish Avenue LightGBM v0.1.0
+on:
+  push:
+    branches: ['release/avenue-v0.1.0']
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-avenue-v0.1.0
+jobs:
+  publish:
+    if: github.repository == 'lukemuz/avenue-lightgbm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify tested artifacts and publish the existing draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          #!/usr/bin/env bash
+          # Publish the existing Avenue LightGBM 0.1.0 draft using the tested artifacts from run 37709149191.
+          set -euo pipefail
+          trap 'echo "Release verification failed on line $LINENO" >&2' ERR
+          mode=--publish
+          repo=lukemuz/avenue-lightgbm
+          target=29521dd5254b09718b7cbe5fca34581545fc13dc
+          draft="repos/$repo/releases/406316784"
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          cd "$work"
+          mkdir dist
+          [[ $(gh api "$draft" --jq '[.tag_name,.draft,.prerelease] | @tsv') == $'v0.1.0\ttrue\tfalse' ]]
+          [[ $(gh api "repos/$repo/git/commits/$target" --jq .tree.sha) == e1ac14cd4a84a55b17320b18478c6201d0ce0378 ]]
+          [[ $(gh api "repos/$repo/git/matching-refs/tags/v0.1.0" --jq 'length') == 0 ]]
+          [[ $(gh api "repos/$repo/actions/runs/37709149191" --jq .conclusion) == success ]]
+          while read -r id digest file; do
+              echo "Verifying $file"
+              gh api "repos/$repo/actions/artifacts/$id/zip" > package.zip
+              echo "$digest  package.zip" | sha256sum -c -
+              [[ $(unzip -Z1 package.zip) == "$file" ]]
+              unzip -p package.zip "$file" > "dist/$file"
+              test -s "dist/$file"
+          done <<'PACKAGES'
+          11521380510 9d3ae34bdf1e33892c242f62800af44717318989da06cea656b3d6b07eb105d4 avenue_lightgbm-0.1.0-py3-none-macosx_15_0_x86_64.whl
+          11521370810 aeefa6983dde68ae6e68ee1e30fbf36e01950fec93ee94d611a4815d53186107 avenue_lightgbm-0.1.0-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl
+          11521285818 5d742702229281b65f7b12dc54f0f4579263a60dea96e1cb3dcda025620769c7 avenue_lightgbm-0.1.0-py3-none-macosx_14_0_arm64.whl
+          11521022505 251589cc46b6d0308eaca6ee70805c9f32db3e63d9a38f55defbd63579587347 avenue_lightgbm-0.1.0-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+          11520793961 ce388f033f83045ceea847bee979f2e3661951090dd8498686e13be425d294b7 avenue_lightgbm-0.1.0-py3-none-win_amd64.whl
+          11520753813 5f039967d917fb662a24ca2c7ed40386eb71a1f786d89253a8fc69a6b3da8e79 avenue_lightgbm-0.1.0.tar.gz
+          PACKAGES
+          cd dist
+          sha256sum avenue_lightgbm-* > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          if [[ $mode == --verify ]]; then exit 0; fi
+          # Resume a partial upload only when the files already present have matching digests.
+          for file in *; do
+              existing=$(gh api "$draft" --jq ".assets[] | select(.name == \"$file\") | .digest")
+              if [[ -z $existing ]]; then
+                  gh api --method POST -H 'Content-Type: application/octet-stream' \
+                      "https://uploads.github.com/$draft/assets?name=$file" --input "$file" --jq .name
+              fi
+          done
+          gh api "$draft" --jq '.assets[] | [.digest, .name] | @tsv' | sort > ../assets
+          sha256sum * | awk '{print "sha256:" $1 "\t" $2}' | sort > ../expected
+          diff -u ../expected ../assets
+          if [[ $mode == --publish ]]; then
+              [[ $(gh api "$draft" --jq '[.tag_name,.draft,.prerelease] | @tsv') == $'v0.1.0\ttrue\tfalse' ]]
+              [[ $(gh api "repos/$repo/git/matching-refs/tags/v0.1.0" --jq 'length') == 0 ]]
+              gh api "$draft" --method PATCH -f name="Avenue LightGBM v0.1.0" -f target_commitish="$target" -F draft=false --jq .html_url
+              [[ $(gh api "repos/$repo/git/ref/tags/v0.1.0" --jq .object.sha) == "$target" ]]
+          fi
